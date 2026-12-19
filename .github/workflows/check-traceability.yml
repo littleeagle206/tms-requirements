@@ -1,0 +1,35 @@
+name: Check Traceability
+on:
+  schedule:
+    - cron: '17 2 * * 1'
+  workflow_dispatch:
+permissions:
+  issues: read
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check UC and FEAT links
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" --slurp > issues.json
+          python3 - <<'PY'
+          import json, re
+          items = {x["number"]:x for page in json.load(open("issues.json")) for x in page if "pull_request" not in x}
+          def label(x, name):
+              return any(l["name"] == name for l in x["labels"])
+          errors = []
+          for n,x in items.items():
+              if not (label(x,"use-case") or x["title"].startswith("[UC-")):
+                  continue
+              if not label(x,"use-case"):
+                  errors.append(f"#{n} missing use-case label")
+              parents = [items.get(int(k),{}) for k in re.findall(r"#(\d+)",x["body"] or "")]
+              if not any(p and label(p,"feature") and re.search(rf"(?m)^\s*- \[[ xX]\] #{n}\b",p["body"] or "") for p in parents):
+                  errors.append(f"#{n} missing bidirectional FEAT link")
+          for error in errors:
+              print("::error::"+error)
+          print("Traceability errors:",len(errors))
+          raise SystemExit(bool(errors))
+          PY
